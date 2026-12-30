@@ -14,6 +14,7 @@ import requests
 from dotenv import load_dotenv
 
 from memos.context.context import ContextThread
+from memos.exceptions import ConfigurationError
 
 
 if TYPE_CHECKING:
@@ -419,6 +420,24 @@ class APIConfig:
             "remove_think_prefix": True,
         }
 
+        thinking = os.getenv("MEMRADER_ENABLE_THINKING", "").strip().lower()
+        if thinking:
+            if thinking not in {"false", "open", "true"}:
+                raise ConfigurationError(
+                    "MEMRADER_ENABLE_THINKING must be false, open, or true (or unset)"
+                )
+            config["enable_thinking"] = thinking in {"open", "true"}
+
+        effort = os.getenv("MEMRADER_REASONING_EFFORT", "").strip().lower()
+        if effort:
+            if effort not in {"low", "medium", "xhigh"}:
+                raise ConfigurationError(
+                    "MEMRADER_REASONING_EFFORT must be low, medium, or xhigh (or unset)"
+                )
+            # An explicit opt-out takes precedence over any configured effort.
+            if thinking != "false":
+                config["extra_body"] = {"reasoning_effort": effort}
+
         general_model = os.getenv("MEMREADER_GENERAL_MODEL")
         enable_backup = os.getenv("MEMREADER_ENABLE_BACKUP", "false").lower() == "true"
         if general_model and enable_backup:
@@ -806,6 +825,37 @@ class APIConfig:
                 "backend": "qdrant",
                 "config": {
                     "collection_name": "neo4j_vec_db",
+                    "vector_dimension": int(os.getenv("EMBEDDING_DIMENSION", 1024)),
+                    "distance_metric": "cosine",
+                    "host": os.getenv("QDRANT_HOST", "localhost"),
+                    "port": int(os.getenv("QDRANT_PORT", "6333")),
+                    "path": os.getenv("QDRANT_PATH"),
+                    "url": os.getenv("QDRANT_URL"),
+                    "api_key": os.getenv("QDRANT_API_KEY"),
+                },
+            },
+        }
+
+    @staticmethod
+    def get_hydradb_config(user_id: str | None = None) -> dict[str, Any]:
+        """Bolt config for HydraDB plus the same external vec_db split as community Neo4j.
+
+        ``password`` is the HydraDB bearer token. ``db_name`` is the graph id.
+        """
+        tenant = user_id or "default"
+        return {
+            "uri": os.getenv("HYDRADB_URI", "bolt://127.0.0.1:7687"),
+            "user": os.getenv("HYDRADB_USER", "neo4j"),
+            "password": os.getenv("HYDRADB_TOKEN", "local-development-token-32-bytes"),
+            "db_name": os.getenv("HYDRADB_GRAPH_ID", "default"),
+            "user_name": f"memos{tenant.replace('-', '')}",
+            "auto_create": False,
+            "use_multi_db": False,
+            "embedding_dimension": int(os.getenv("EMBEDDING_DIMENSION", 1024)),
+            "vec_config": {
+                "backend": "qdrant",
+                "config": {
+                    "collection_name": "hydradb_vec_db",
                     "vector_dimension": int(os.getenv("EMBEDDING_DIMENSION", 1024)),
                     "distance_metric": "cosine",
                     "host": os.getenv("QDRANT_HOST", "localhost"),
@@ -1224,11 +1274,13 @@ class APIConfig:
             else None
         )
         postgres_config = APIConfig.get_postgres_config(user_id=user_id)
+        hydradb_config = APIConfig.get_hydradb_config(user_id)
         graph_db_backend_map = {
             "neo4j-community": neo4j_community_config,
             "neo4j": neo4j_config,
             "polardb": polardb_config,
             "postgres": postgres_config,
+            "hydradb": hydradb_config,
         }
         # Support both GRAPH_DB_BACKEND and legacy NEO4J_BACKEND env vars
         graph_db_backend = os.getenv(
@@ -1302,11 +1354,13 @@ class APIConfig:
         neo4j_config = APIConfig.get_neo4j_config(user_id="default")
         polardb_config = APIConfig.get_polardb_config(user_id="default")
         postgres_config = APIConfig.get_postgres_config(user_id="default")
+        hydradb_config = APIConfig.get_hydradb_config(user_id="default")
         graph_db_backend_map = {
             "neo4j-community": neo4j_community_config,
             "neo4j": neo4j_config,
             "polardb": polardb_config,
             "postgres": postgres_config,
+            "hydradb": hydradb_config,
         }
         internet_config = (
             APIConfig.get_internet_config()
